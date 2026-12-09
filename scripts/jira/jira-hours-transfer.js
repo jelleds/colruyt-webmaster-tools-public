@@ -1,5 +1,5 @@
 
-// ==UserScript==
+// ==/UserScript==
 // @name         Colruyt - Jira Hours Transfer
 // @namespace    https://colruyt.be/
 // @version      1.5
