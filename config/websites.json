@@ -7,10 +7,12 @@
       "scripts": [
         {
           "file": "jira/jira-work-timer.js",
+          "name": "Jira Work Timer",
           "enabled": true
         },
         {
           "file": "jira/jira-hours-transfer.js",
+          "name": "Jira Hours Transfer",
           "enabled": true
         }
       ]
@@ -20,6 +22,7 @@
       "scripts": [
         {
           "file": "jira/jira-hours-transfer.js",
+          "name": "Jira Hours Transfer",
           "enabled": true
         }
       ]
@@ -29,6 +32,7 @@
       "scripts": [
         {
           "file": "jira/jira-hours-transfer.js",
+          "name": "Jira Hours Transfer",
           "enabled": true
         }
       ]
@@ -38,6 +42,7 @@
       "scripts": [
         {
           "file": "aem/aem-environment-changer.js",
+          "name": "AEM Environment Changer",
           "enabled": true
         }
       ]
@@ -47,6 +52,7 @@
       "scripts": [
         {
           "file": "aem/aem-environment-changer.js",
+          "name": "AEM Environment Changer",
           "enabled": true
         }
       ]
@@ -56,6 +62,7 @@
       "scripts": [
         {
           "file": "aem/aem-environment-changer.js",
+          "name": "AEM Environment Changer",
           "enabled": true
         }
       ]
