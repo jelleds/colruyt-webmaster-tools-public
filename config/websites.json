@@ -1,3 +1,4 @@
+
 {
   "version": 1,
   "sites": [
@@ -6,6 +7,33 @@
       "scripts": [
         {
           "file": "jira/jira-work-timer.js",
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "hostname": "www.colruyt.be",
+      "scripts": [
+        {
+          "file": "aem/aem-environment-changer.js",
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "hostname": "www.colruyt.lu",
+      "scripts": [
+        {
+          "file": "aem/aem-environment-changer.js",
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "hostname": "author.colruytgroup.com",
+      "scripts": [
+        {
+          "file": "aem/aem-environment-changer.js",
           "enabled": true
         }
       ]
