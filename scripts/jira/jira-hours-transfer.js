@@ -1,669 +1,409 @@
+
 // ==UserScript==
-// @name         Colruyt - Jira Hours Transfer
+// @name         Colruyt Webmaster Tools - Main Loader
 // @namespace    https://colruyt.be/
-// @version      1.5
-// @description  Transfer working hours from Jira Work Calendar to Colruyt Timesheet
-// @match        https://cg-marcom-services.atlassian.net/plugins/servlet/ac/com.jiraworkcalendar.work-calendar/workcalendar*
-// @match        https://wtc.brizoit.com/wtc/plugins/servlet/workcalendar*
-// @match        http://timesheet.colruyt.int/timesheet/*
+// @version      3.2.0
+// @description  Centrally loads approved Colruyt Webmaster scripts and styles using a configurable host
+// @match        *://*/*
+// @run-at       document-idle
+// @grant        GM_xmlhttpRequest
+// @grant        GM_addStyle
 // @grant        GM_getValue
 // @grant        GM_setValue
-// @run-at       document-idle
+// @connect      raw.githubusercontent.com
 // ==/UserScript==
 
 (function () {
     'use strict';
 
-    // --------------------------------------------------
-    // FRAME DETECTION
-    // --------------------------------------------------
+    const HOST_CONFIG_URL =
+        'https://raw.githubusercontent.com/jelleds/colruyt-webmaster-tools-public/main/hosting.json';
 
+    const hostname = window.location.hostname;
     const isTopFrame = window.self === window.top;
-    const isJiraFrame = location.hostname === 'wtc.brizoit.com';
-    const isTimesheet = location.hostname === 'timesheet.colruyt.int';
-    const isAtlassianHost =
-        location.hostname === 'cg-marcom-services.atlassian.net';
+    const isWtcFrame = hostname === 'wtc.brizoit.com' && !isTopFrame;
 
-    const STORAGE_KEY = 'colruyt_jira_hours_transfer_v1';
-    const PANEL_ID = 'colruyt-jira-hours-transfer-panel';
-    const OLD_PANEL_ID = 'jht-panel';
-
-    // --------------------------------------------------
-    // REMOVE OLD PANELS FROM OUTER ATLASSIAN PAGE
-    // --------------------------------------------------
-
-    function removeOldPanels() {
-        document.getElementById(PANEL_ID)?.remove();
-        document.getElementById(OLD_PANEL_ID)?.remove();
-    }
-
-    if (isAtlassianHost && isTopFrame) {
-        removeOldPanels();
-
-        // Keep removing old panels if an older script creates them.
-        const cleanupObserver = new MutationObserver(removeOldPanels);
-
-        cleanupObserver.observe(document.documentElement, {
-            childList: true,
-            subtree: true
-        });
-
+    // Run in the top frame everywhere, and also inside WTC frames.
+    if (!isTopFrame && !isWtcFrame) {
         return;
     }
 
-    // Only run inside the Jira iframe or on the timesheet.
-    if (!isJiraFrame && !isTimesheet) return;
+    const STORAGE_PREFIX = 'colruyt-webmaster-tools:script:';
+    const loadedScripts = new Set();
+    const loadedStyles = new Set();
 
-    // --------------------------------------------------
-    // GENERAL HELPERS
-    // --------------------------------------------------
+    let siteConfig = null;
+    let hostingConfig = null;
 
-    function showMessage(message, type = 'info') {
-        const output = document.getElementById('cjh-output');
-        if (!output) return;
-
-        output.textContent = message;
-        output.style.color =
-            type === 'error' ? '#b42318' :
-            type === 'success' ? '#067647' : '#344054';
+    function fetchRemote(url) {
+        return new Promise((resolve, reject) => {
+            GM_xmlhttpRequest({
+                method: 'GET',
+                url,
+                headers: {
+                    'Cache-Control': 'no-cache'
+                },
+                onload(response) {
+                    if (response.status >= 200 && response.status < 300) {
+                        resolve(response.responseText);
+                    } else {
+                        reject(new Error(
+                            `Request failed (${response.status}): ${url}`
+                        ));
+                    }
+                },
+                onerror() {
+                    reject(new Error(`Network error: ${url}`));
+                },
+                ontimeout() {
+                    reject(new Error(`Request timed out: ${url}`));
+                }
+            });
+        });
     }
 
-    function showHtmlMessage(html) {
-        const output = document.getElementById('cjh-output');
-        if (output) output.innerHTML = html;
+    function validateHttpsUrl(url, label) {
+        if (typeof url !== 'string' || !url.trim()) {
+            throw new Error(`Missing or invalid ${label}.`);
+        }
+
+        const parsed = new URL(url);
+
+        if (parsed.protocol !== 'https:') {
+            throw new Error(`${label} must use HTTPS.`);
+        }
+
+        return parsed.href;
     }
 
-    function getStoredData() {
-        return GM_getValue(STORAGE_KEY, null);
+    function normalizeBaseUrl(url, label) {
+        const validated = validateHttpsUrl(url, label);
+        return validated.endsWith('/') ? validated : `${validated}/`;
     }
 
-    function setStoredData(data) {
-        GM_setValue(STORAGE_KEY, data);
+    function validateFilePath(file) {
+        if (typeof file !== 'string' || !file.trim()) {
+            throw new Error('Invalid file path in configuration.');
+        }
+
+        if (
+            file.startsWith('/') ||
+            file.includes('..') ||
+            file.includes('\\') ||
+            file.includes('?') ||
+            file.includes('#')
+        ) {
+            throw new Error(`Unsafe file path: ${file}`);
+        }
+
+        return file;
     }
 
-    // --------------------------------------------------
-    // JIRA DATA PARSING
-    // --------------------------------------------------
-
-    function parseDuration(value) {
-        const text = String(value || '').trim().toLowerCase();
-
-        if (!text) return null;
-
-        const match = text.match(/^(?:(\d+)\s*h)?\s*(?:(\d+)\s*m)?$/);
-
-        if (!match || (!match[1] && !match[2])) return null;
-
-        const hours = Number(match[1] || 0);
-        const minutes = Number(match[2] || 0);
-
-        return String(hours).padStart(2, '0') +
-            String(minutes).padStart(2, '0');
-    }
-
-    function parseJiraWorkorder(value) {
-        const text = String(value || '').trim();
-        const match = text.match(/^(\d+)(?:\s*[_-]\s*(.*))?$/);
-
-        if (!match) return null;
+    async function loadHostingConfig() {
+        const text = await fetchRemote(HOST_CONFIG_URL);
+        const config = JSON.parse(text);
 
         return {
-            id: match[1],
-            description: (match[2] || '').trim().toLowerCase()
+            configUrl: validateHttpsUrl(config.configUrl, 'configUrl'),
+            scriptBaseUrl: normalizeBaseUrl(
+                config.scriptBaseUrl,
+                'scriptBaseUrl'
+            ),
+            styleBaseUrl: normalizeBaseUrl(
+                config.styleBaseUrl,
+                'styleBaseUrl'
+            )
         };
     }
 
-    function parseDate(value) {
-        const match = String(value || '').trim().match(
-            /^(\d{2})\/(\d{2})\/(\d{4})$/
+    async function loadSiteConfig() {
+        const text = await fetchRemote(hostingConfig.configUrl);
+        const config = JSON.parse(text);
+
+        if (!Array.isArray(config.sites)) {
+            throw new Error('Invalid website configuration: sites is missing.');
+        }
+
+        siteConfig = config.sites.find(
+            site => site.hostname === hostname
         );
 
-        if (!match) return null;
-
-        const date = new Date(
-            Number(match[3]),
-            Number(match[2]) - 1,
-            Number(match[1])
-        );
-
-        return Number.isNaN(date.getTime()) ? null : date;
+        return siteConfig;
     }
 
-    function formatLocalDate(date) {
-        const year = date.getFullYear();
-        const month = String(date.getMonth() + 1).padStart(2, '0');
-        const day = String(date.getDate()).padStart(2, '0');
-
-        return `${year}-${month}-${day}`;
+    function getPreference(file) {
+        return GM_getValue(STORAGE_PREFIX + file, true);
     }
 
-    function getReadyJiraTable() {
-        const table = document.querySelector('table.reportTbl');
-
-        if (table && table.rows.length > 1) {
-            return table;
-        }
-
-        return null;
+    function setPreference(file, enabled) {
+        GM_setValue(STORAGE_PREFIX + file, enabled);
     }
 
-    function readJiraTable(table) {
-        const rows = [...table.rows];
-
-        if (rows.length < 2) {
-            throw new Error('The Jira table contains no workorder rows.');
-        }
-
-        const headerCells = [...rows[0].cells];
-        const dates = [];
-
-        for (let i = 1; i < headerCells.length - 1; i++) {
-            const date = parseDate(headerCells[i].textContent);
-
-            if (!date) {
-                throw new Error(
-                    'Could not understand Jira date: ' +
-                    headerCells[i].textContent.trim()
-                );
-            }
-
-            dates.push({
-                column: i,
-                date
-            });
-        }
-
-        const entries = [];
-
-        for (let r = 1; r < rows.length; r++) {
-            const row = rows[r];
-
-            if (row.classList.contains('totalLine')) continue;
-
-            const cells = [...row.cells];
-
-            if (cells.length < headerCells.length) continue;
-
-            const workorder = parseJiraWorkorder(cells[0].textContent);
-
-            if (!workorder) continue;
-
-            dates.forEach(({ column, date }) => {
-                const duration = parseDuration(cells[column].textContent);
-
-                if (duration !== null) {
-                    entries.push({
-                        id: workorder.id,
-                        description: workorder.description,
-                        date: formatLocalDate(date),
-                        weekday: date.getDay(),
-                        duration
-                    });
-                }
-            });
-        }
-
-        if (!entries.length) {
-            throw new Error(
-                'No working hours could be read from the Jira table.'
-            );
-        }
-
-        return {
-            readAt: new Date().toISOString(),
-            entries
-        };
-    }
-
-    // --------------------------------------------------
-    // TIMESHEET DATA
-    // --------------------------------------------------
-
-    function getTimesheetWeekStart() {
-        const input = document.querySelector(
-            'input[name="viewStartDate"]'
-        );
-
-        if (!input) return null;
-
-        const match = input.value.trim().match(
-            /^(\d{2})(\d{2})(\d{2})$/
-        );
-
-        if (!match) return null;
-
-        return new Date(
-            2000 + Number(match[3]),
-            Number(match[2]) - 1,
-            Number(match[1])
-        );
-    }
-
-    function findTimesheetRows() {
-        return [...document.querySelectorAll('tr.trColruyt')]
-            .map(row => {
-                const cells = [...row.cells];
-
-                const inputs = [
-                    ...row.querySelectorAll('input.inputColruyt')
-                ];
-
-                if (cells.length < 3 || inputs.length < 7) {
-                    return null;
-                }
-
-                const workorderMatch =
-                    cells[0].textContent.match(/^(\d+)/);
-
-                if (!workorderMatch) return null;
-
-                return {
-                    row,
-                    id: workorderMatch[1],
-                    category: cells[1].textContent.trim().toLowerCase(),
-                    description: cells[2].textContent.trim().toLowerCase(),
-                    inputs
-                };
-            })
-            .filter(Boolean);
-    }
-
-    // --------------------------------------------------
-    // COMPARE JIRA WITH TIMESHEET
-    // --------------------------------------------------
-
-    function buildChanges(jiraData) {
-        const weekStart = getTimesheetWeekStart();
-
-        if (!weekStart) {
-            throw new Error(
-                'Could not read the timesheet start date.'
-            );
-        }
-
-        const weekEnd = new Date(weekStart);
-        weekEnd.setDate(weekEnd.getDate() + 7);
-
-        const outsideWeek = jiraData.entries.filter(entry => {
-            const date = new Date(entry.date + 'T12:00:00');
-
-            return date < weekStart || date >= weekEnd;
-        });
-
-        if (outsideWeek.length) {
-            throw new Error(
-                'Some Jira dates fall outside the selected timesheet week. ' +
-                'Please check the start date.'
-            );
-        }
-
-        const rows = findTimesheetRows();
-        const changes = [];
-        const warnings = [];
-        const matched = new Set();
-
-        const weekdayIndexes = {
-            1: 0,
-            2: 1,
-            3: 2,
-            4: 3,
-            5: 4
-        };
-
-        jiraData.entries.forEach(entry => {
-            const weekdayIndex = weekdayIndexes[entry.weekday];
-
-            // Ignore Saturday and Sunday.
-            if (weekdayIndex === undefined) return;
-
-            const row = rows.find(candidate =>
-                candidate.id === entry.id &&
-                (
-                    !entry.description ||
-                    candidate.description === entry.description
-                )
-            );
-
-            if (!row) {
-                const warningKey =
-                    entry.id + '_' + entry.description;
-
-                if (!matched.has(warningKey)) {
-                    warnings.push(
-                        'No matching timesheet row: ' +
-                        entry.id +
-                        (
-                            entry.description
-                                ? ' - ' + entry.description
-                                : ''
-                        )
-                    );
-
-                    matched.add(warningKey);
-                }
-
-                return;
-            }
-
-            const input = row.inputs[weekdayIndex];
-
-            const oldValue = input.value.trim();
-            const newValue = entry.duration;
-
-            if (oldValue !== newValue) {
-                changes.push({
-                    input,
-                    oldValue,
-                    newValue,
-                    id: entry.id,
-                    description: entry.description,
-                    weekday: weekdayIndex
-                });
-            }
-        });
-
-        return {
-            changes,
-            warnings
-        };
-    }
-
-    // --------------------------------------------------
-    // HTML HELPERS
-    // --------------------------------------------------
-
-    function escapeHtml(value) {
-        return String(value).replace(/[&<>"']/g, character => ({
-            '&': '&amp;',
-            '<': '&lt;',
-            '>': '&gt;',
-            '"': '&quot;',
-            "'": '&#39;'
-        })[character]);
-    }
-
-    // --------------------------------------------------
-    // CREATE PANEL
-    // --------------------------------------------------
-
-    function createPanel() {
-        if (document.getElementById(PANEL_ID)) return;
-
-        const panel = document.createElement('div');
-        panel.id = PANEL_ID;
-
-        Object.assign(panel.style, {
-            position: 'fixed',
-            right: '20px',
-            bottom: '20px',
-            width: '340px',
-            zIndex: '999999',
-            background: '#ffffff',
-            color: '#1d2939',
-            border: '1px solid #d0d5dd',
-            borderRadius: '12px',
-            boxShadow: '0 8px 30px rgba(0,0,0,.18)',
-            padding: '16px',
-            fontFamily: 'Arial, sans-serif',
-            fontSize: '13px'
-        });
-
-        panel.innerHTML = `
-            <div style="
-                font-size:15px;
-                font-weight:700;
-                margin-bottom:12px;
-            ">
-                Jira Hours Transfer
-            </div>
-
-            <div style="
-                display:flex;
-                gap:8px;
-                flex-wrap:wrap;
-            ">
-                <button id="cjh-read">Read Jira hours</button>
-                <button id="cjh-preview">Preview changes</button>
-                <button id="cjh-apply">Apply changes</button>
-            </div>
-
-            <div id="cjh-output" style="
-                margin-top:12px;
-                line-height:1.5;
-            ">
-                Ready.
-            </div>
-        `;
-
-        document.body.appendChild(panel);
-
-        panel.querySelectorAll('button').forEach(button => {
-            Object.assign(button.style, {
-                border: '0',
-                borderRadius: '6px',
-                padding: '8px 10px',
-                background: '#f2f4f7',
-                color: '#344054',
-                cursor: 'pointer',
-                fontWeight: '600'
-            });
-        });
-
-        // --------------------------------------------------
-        // READ JIRA HOURS
-        // --------------------------------------------------
-
-        panel.querySelector('#cjh-read')
-            .addEventListener('click', () => {
-
-                try {
-                    const table = getReadyJiraTable();
-
-                    if (!table) {
-                        throw new Error(
-                            'Jira calendar table is no longer available. ' +
-                            'Generate the report again.'
-                        );
-                    }
-
-                    const data = readJiraTable(table);
-
-                    setStoredData(data);
-
-                    showMessage(
-                        'Successfully read ' +
-                        data.entries.length +
-                        ' daily workorder entries from Jira.',
-                        'success'
-                    );
-
-                } catch (error) {
-                    showMessage(
-                        'ERROR: ' + error.message,
-                        'error'
-                    );
-                }
-            });
-
-        // --------------------------------------------------
-        // PREVIEW CHANGES
-        // --------------------------------------------------
-
-        panel.querySelector('#cjh-preview')
-            .addEventListener('click', () => {
-
-                if (!isTimesheet) {
-                    showMessage(
-                        'Please open the Colruyt timesheet to preview changes.',
-                        'error'
-                    );
-                    return;
-                }
-
-                try {
-                    const data = getStoredData();
-
-                    if (!data) {
-                        throw new Error(
-                            'No Jira data stored yet. Read Jira hours first.'
-                        );
-                    }
-
-                    const result = buildChanges(data);
-
-                    let message =
-                        '<strong>Preview:</strong><br>' +
-                        result.changes.length +
-                        ' fields will be updated.';
-
-                    if (result.warnings.length) {
-                        message +=
-                            '<br><br><strong>Warnings:</strong><br>' +
-                            result.warnings
-                                .map(escapeHtml)
-                                .join('<br>');
-                    }
-
-                    if (result.changes.length) {
-                        message += '<br><br>' +
-                            result.changes.slice(0, 10).map(change =>
-                                escapeHtml(
-                                    change.id +
-                                    (
-                                        change.description
-                                            ? ' - ' + change.description
-                                            : ''
-                                    ) +
-                                    ': ' +
-                                    (change.oldValue || '(empty)') +
-                                    ' → ' +
-                                    change.newValue
-                                )
-                            ).join('<br>');
-
-                        if (result.changes.length > 10) {
-                            message +=
-                                '<br>...and ' +
-                                (result.changes.length - 10) +
-                                ' more.';
-                        }
-                    }
-
-                    showHtmlMessage(message);
-
-                } catch (error) {
-                    showMessage(
-                        'ERROR: ' + error.message,
-                        'error'
-                    );
-                }
-            });
-
-        // --------------------------------------------------
-        // APPLY CHANGES
-        // --------------------------------------------------
-
-        panel.querySelector('#cjh-apply')
-            .addEventListener('click', () => {
-
-                if (!isTimesheet) {
-                    showMessage(
-                        'Please open the Colruyt timesheet to apply changes.',
-                        'error'
-                    );
-                    return;
-                }
-
-                try {
-                    const data = getStoredData();
-
-                    if (!data) {
-                        throw new Error(
-                            'No Jira data stored yet. Read Jira hours first.'
-                        );
-                    }
-
-                    const result = buildChanges(data);
-
-                    if (!result.changes.length) {
-                        showMessage(
-                            'No changes needed. The timesheet already matches Jira.'
-                        );
-                        return;
-                    }
-
-                    if (!confirm(
-                        'You are about to update ' +
-                        result.changes.length +
-                        ' timesheet fields using Jira as the source of truth.\n\n' +
-                        'Continue?'
-                    )) {
-                        return;
-                    }
-
-                    result.changes.forEach(change => {
-                        change.input.value = change.newValue;
-
-                        change.input.dispatchEvent(
-                            new Event('input', { bubbles: true })
-                        );
-
-                        change.input.dispatchEvent(
-                            new Event('change', { bubbles: true })
-                        );
-
-                        change.input.dispatchEvent(
-                            new Event('blur', { bubbles: true })
-                        );
-                    });
-
-                    showMessage(
-                        'Updated ' +
-                        result.changes.length +
-                        ' fields. Please review and save the timesheet manually.',
-                        'success'
-                    );
-
-                } catch (error) {
-                    showMessage(
-                        'ERROR: ' + error.message,
-                        'error'
-                    );
-                }
-            });
-    }
-
-    // --------------------------------------------------
-    // WAIT FOR JIRA REPORT
-    // --------------------------------------------------
-
-    function watchForJiraReport() {
-        if (getReadyJiraTable()) {
-            createPanel();
+    function createSettingsPanel(scripts) {
+        if (!scripts.length || document.getElementById('cwt-settings-button')) {
             return;
         }
 
-        const observer = new MutationObserver(() => {
-            if (getReadyJiraTable()) {
-                observer.disconnect();
-                createPanel();
+        const style = document.createElement('style');
+        style.textContent = `
+            #cwt-settings-button {
+                position: fixed;
+                right: 18px;
+                bottom: 18px;
+                z-index: 2147483646;
+                border: 1px solid rgba(255,255,255,.25);
+                border-radius: 9px;
+                padding: 9px 13px;
+                background: rgba(30, 35, 42, .88);
+                color: #fff;
+                font: 13px Arial, sans-serif;
+                cursor: pointer;
+                box-shadow: 0 4px 16px rgba(0,0,0,.2);
+                backdrop-filter: blur(10px);
             }
+
+            #cwt-settings-panel {
+                position: fixed;
+                right: 18px;
+                bottom: 62px;
+                z-index: 2147483647;
+                width: 290px;
+                max-height: 70vh;
+                overflow-y: auto;
+                box-sizing: border-box;
+                padding: 16px;
+                border: 1px solid rgba(255,255,255,.15);
+                border-radius: 12px;
+                background: rgba(30, 35, 42, .96);
+                color: #fff;
+                font: 13px Arial, sans-serif;
+                box-shadow: 0 8px 30px rgba(0,0,0,.3);
+                backdrop-filter: blur(14px);
+                display: none;
+            }
+
+            #cwt-settings-panel h3 {
+                margin: 0 0 12px;
+                font-size: 15px;
+                font-weight: 600;
+            }
+
+            .cwt-setting-row {
+                display: flex;
+                align-items: flex-start;
+                gap: 9px;
+                padding: 9px 0;
+                border-top: 1px solid rgba(255,255,255,.1);
+            }
+
+            .cwt-setting-row input {
+                margin-top: 2px;
+                accent-color: #54a7ff;
+            }
+
+            .cwt-setting-name {
+                overflow-wrap: anywhere;
+                line-height: 1.4;
+            }
+
+            .cwt-setting-status {
+                display: block;
+                margin-top: 3px;
+                color: #aeb8c4;
+                font-size: 11px;
+            }
+
+            #cwt-settings-actions {
+                display: flex;
+                gap: 8px;
+                margin-top: 14px;
+            }
+
+            #cwt-settings-actions button {
+                flex: 1;
+                border: 0;
+                border-radius: 6px;
+                padding: 8px;
+                cursor: pointer;
+                font-size: 12px;
+            }
+
+            #cwt-save {
+                background: #287bd1;
+                color: white;
+            }
+
+            #cwt-close {
+                background: #515a65;
+                color: white;
+            }
+        `;
+
+        document.head.appendChild(style);
+
+        const button = document.createElement('button');
+        button.id = 'cwt-settings-button';
+        button.type = 'button';
+        button.textContent = 'Webmaster Tools';
+
+        const panel = document.createElement('div');
+        panel.id = 'cwt-settings-panel';
+
+        const heading = document.createElement('h3');
+        heading.textContent = 'Webmaster Tools';
+        panel.appendChild(heading);
+
+        const controls = [];
+
+        scripts.forEach(script => {
+            const row = document.createElement('label');
+            row.className = 'cwt-setting-row';
+
+            const checkbox = document.createElement('input');
+            checkbox.type = 'checkbox';
+            checkbox.checked = getPreference(script.file);
+            checkbox.disabled = script.enabled === false;
+
+            const nameContainer = document.createElement('span');
+            nameContainer.className = 'cwt-setting-name';
+
+            const name = document.createElement('span');
+            name.textContent = script.name || script.file;
+            nameContainer.appendChild(name);
+
+            if (script.enabled === false) {
+                const status = document.createElement('span');
+                status.className = 'cwt-setting-status';
+                status.textContent = 'Disabled by administrator';
+                nameContainer.appendChild(status);
+                checkbox.checked = false;
+            }
+
+            row.appendChild(checkbox);
+            row.appendChild(nameContainer);
+            panel.appendChild(row);
+
+            controls.push({ script, checkbox });
         });
 
-        observer.observe(document.documentElement, {
-            childList: true,
-            subtree: true
+        const actions = document.createElement('div');
+        actions.id = 'cwt-settings-actions';
+
+        const saveButton = document.createElement('button');
+        saveButton.id = 'cwt-save';
+        saveButton.type = 'button';
+        saveButton.textContent = 'Save & reload';
+
+        const closeButton = document.createElement('button');
+        closeButton.id = 'cwt-close';
+        closeButton.type = 'button';
+        closeButton.textContent = 'Close';
+
+        actions.appendChild(saveButton);
+        actions.appendChild(closeButton);
+        panel.appendChild(actions);
+
+        button.addEventListener('click', () => {
+            panel.style.display =
+                panel.style.display === 'block' ? 'none' : 'block';
         });
+
+        closeButton.addEventListener('click', () => {
+            panel.style.display = 'none';
+        });
+
+        saveButton.addEventListener('click', () => {
+            controls.forEach(({ script, checkbox }) => {
+                if (script.enabled !== false) {
+                    setPreference(script.file, checkbox.checked);
+                }
+            });
+
+            window.location.reload();
+        });
+
+        document.body.appendChild(button);
+        document.body.appendChild(panel);
     }
 
-    // --------------------------------------------------
-    // START
-    // --------------------------------------------------
+    async function loadScript(script) {
+        if (script.enabled === false) return;
+        if (!getPreference(script.file)) return;
+        if (loadedScripts.has(script.file)) return;
 
-    if (isJiraFrame) {
-        watchForJiraReport();
-    } else if (isTimesheet) {
-        createPanel();
+        const file = validateFilePath(script.file);
+        const url = hostingConfig.scriptBaseUrl + file;
+
+        try {
+            const source = await fetchRemote(url);
+
+            // Direct eval keeps the Tampermonkey userscript APIs in scope.
+            eval(source + `\n//# sourceURL=${url}`);
+
+            loadedScripts.add(script.file);
+            console.info('[Colruyt Webmaster Tools] Loaded:', file);
+        } catch (error) {
+            console.error(
+                '[Colruyt Webmaster Tools] Could not load:',
+                file,
+                error
+            );
+        }
     }
 
+    async function loadStyle(styleConfig) {
+        if (styleConfig.enabled === false) return;
+        if (loadedStyles.has(styleConfig.file)) return;
+
+        const file = validateFilePath(styleConfig.file);
+        const url = hostingConfig.styleBaseUrl + file;
+
+        try {
+            const css = await fetchRemote(url);
+            GM_addStyle(css);
+            loadedStyles.add(styleConfig.file);
+
+            console.info('[Colruyt Webmaster Tools] Loaded style:', file);
+        } catch (error) {
+            console.error(
+                '[Colruyt Webmaster Tools] Could not load style:',
+                file,
+                error
+            );
+        }
+    }
+
+    async function initialize() {
+        try {
+            hostingConfig = await loadHostingConfig();
+            await loadSiteConfig();
+
+            if (!siteConfig) return;
+
+            const scripts = Array.isArray(siteConfig.scripts)
+                ? siteConfig.scripts
+                : [];
+
+            const styles = Array.isArray(siteConfig.styles)
+                ? siteConfig.styles
+                : [];
+
+            createSettingsPanel(scripts);
+
+            for (const style of styles) {
+                await loadStyle(style);
+            }
+
+            for (const script of scripts) {
+                await loadScript(script);
+            }
+        } catch (error) {
+            console.error(
+                '[Colruyt Webmaster Tools] Initialization failed:',
+                error
+            );
+        }
+    }
+
+    initialize();
 })();
