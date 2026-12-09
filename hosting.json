@@ -1,0 +1,6 @@
+
+{
+  "configUrl": "https://raw.githubusercontent.com/jelleds/colruyt-webmaster-tools-public/main/config/websites.json",
+  "scriptBaseUrl": "https://raw.githubusercontent.com/jelleds/colruyt-webmaster-tools-public/main/scripts/",
+  "styleBaseUrl": "https://raw.githubusercontent.com/jelleds/colruyt-webmaster-tools-public/main/styles/"
+}
