@@ -1,4 +1,12 @@
+
 {
   "version": 1,
-  "sites": []
+  "sites": [
+    {
+      "hostname": "www.youtube.com",
+      "scripts": [
+        "youtube-neon-cyberpunk.js"
+      ]
+    }
+  ]
 }
