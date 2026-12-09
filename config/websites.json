@@ -4,7 +4,10 @@
     {
       "hostname": "cg-marcom-services.atlassian.net",
       "scripts": [
-        "jira/jira-work-timer.js"
+        {
+          "file": "jira/jira-work-timer.js",
+          "enabled": true
+        }
       ]
     }
   ]
