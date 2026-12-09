@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         Colruyt Webmaster Quick Links
+// @name         Colruyt Quick Environment Changer
 // @namespace    https://colruyt.be/
 // @version      4.4
 // @description  Switch between Live, Edit and Preview (BE/LU)
