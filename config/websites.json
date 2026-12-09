@@ -4,8 +4,14 @@
   "sites": [
     {
       "hostname": "www.youtube.com",
+      "styles": [
+        "youtube-neon-cyberpunk.css"
+      ]
+    },
+    {
+      "hostname": "cg-marcom-services.atlassian.net",
       "scripts": [
-        "youtube-neon-cyberpunk.js"
+        "jira/jira-work-timer.js"
       ]
     }
   ]
