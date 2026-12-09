@@ -1,13 +1,6 @@
-
 {
   "version": 1,
   "sites": [
-    {
-      "hostname": "www.youtube.com",
-      "styles": [
-        "youtube-neon-cyberpunk.css"
-      ]
-    },
     {
       "hostname": "cg-marcom-services.atlassian.net",
       "scripts": [
