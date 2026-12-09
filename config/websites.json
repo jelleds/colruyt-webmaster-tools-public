@@ -8,6 +8,28 @@
         {
           "file": "jira/jira-work-timer.js",
           "enabled": true
+        },
+        {
+          "file": "jira/jira-hours-transfer.js",
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "hostname": "wtc.brizoit.com",
+      "scripts": [
+        {
+          "file": "jira/jira-hours-transfer.js",
+          "enabled": true
+        }
+      ]
+    },
+    {
+      "hostname": "timesheet.colruyt.int",
+      "scripts": [
+        {
+          "file": "jira/jira-hours-transfer.js",
+          "enabled": true
         }
       ]
     },
