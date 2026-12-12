@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         Colruyt Quick Environment Changer
+// @name         Colruyt Webmaster Quick Links
 // @namespace    https://colruyt.be/
-// @version      4.4
+// @version      4.5
 // @description  Switch between Live, Edit and Preview (BE/LU)
 // @match        https://www.colruyt.be/*
 // @match        https://www.colruyt.lu/*
@@ -148,8 +148,9 @@
             align-items: center;
             gap: 8px;
             width: 270px;
+            height: 43px; /* x0.75 scale = ~32px on screen, same as the AEM Start Workflow button */
             box-sizing: border-box;
-            padding: 9px 12px;
+            padding: 0 12px;
             background: #0000001a;
             border-radius: 8px;
             box-shadow: 0 3px 12px rgba(0,0,0,0.3);
@@ -167,7 +168,8 @@
         #colruyt-webmaster-tools button {
             border: none;
             border-radius: 5px;
-            padding: 9px 14px;
+            padding: 0 14px;
+            height: 33px;
             font-size: 13px;
             font-weight: bold;
             cursor: pointer;
@@ -275,5 +277,29 @@
     document.getElementById('cwt-preview').onclick = () => {
         location.href = previewUrl;
     };
+
+    // Shift the toolbar to the right while the AEM side panel is collapsed
+    if (host === 'author.colruytgroup.com' && current === 'edit') {
+
+        const BASE_LEFT   = 240;  // position while the panel is open (px)
+        const PANEL_SHIFT = 170;  // extra px to the right when the panel is collapsed
+
+        toolbar.style.transition = 'left 0.25s ease';
+
+        let wasOpen = null;
+
+        const update = () => {
+            const panel = document.getElementById('SidePanel');
+            const open = !!panel && panel.classList.contains('sidepanel-opened');
+
+            if (open === wasOpen) return;   // nothing changed
+            wasOpen = open;
+
+            toolbar.style.left = (open ? BASE_LEFT : BASE_LEFT + PANEL_SHIFT) + 'px';
+        };
+
+        setInterval(update, 200);
+        update();
+    }
 
 })();
