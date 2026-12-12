@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Colruyt - Jira Hours Transfer
 // @namespace    https://colruyt.be/
-// @version      1.7
+// @version      1.8
 // @description  Transfer working hours from Jira Work Calendar to Colruyt Timesheet
 // @match        https://cg-marcom-services.atlassian.net/plugins/servlet/ac/com.jiraworkcalendar.work-calendar/workcalendar*
 // @match        https://wtc.brizoit.com/wtc/plugins/servlet/workcalendar*
@@ -27,6 +27,11 @@
     const STORAGE_KEY = 'colruyt_jira_hours_transfer_v1';
     const PANEL_ID = 'colruyt-jira-hours-transfer-panel';
     const OLD_PANEL_ID = 'jht-panel';
+
+    // Panel position is stored per page (Jira frame and timesheet differ).
+    const POSITION_KEY =
+        'colruyt_jira_hours_transfer_position_v1_' + location.hostname;
+    const COLLAPSED_KEY = 'colruyt_jira_hours_transfer_collapsed_v1';
 
     // --------------------------------------------------
     // REMOVE OLD PANELS FROM OUTER ATLASSIAN PAGE
@@ -58,12 +63,36 @@
     // GENERAL HELPERS
     // --------------------------------------------------
 
+    // Keeps a moved panel fully on screen (no-op while the panel
+    // still sits at its default bottom-right position).
+    function clampToViewport() {
+        const panel = document.getElementById(PANEL_ID);
+        if (!panel || !panel.style.left) return;
+
+        const rect = panel.getBoundingClientRect();
+
+        const left = Math.min(
+            Math.max(0, rect.left),
+            Math.max(0, window.innerWidth - rect.width)
+        );
+        const top = Math.min(
+            Math.max(0, rect.top),
+            Math.max(0, window.innerHeight - rect.height)
+        );
+
+        panel.style.left = left + 'px';
+        panel.style.top = top + 'px';
+        panel.style.right = 'auto';
+        panel.style.bottom = 'auto';
+    }
+
     function showMessage(message, type = 'info') {
         const output = document.getElementById('cjh-output');
         if (!output) return;
 
         output.textContent = message;
         output.dataset.type = type;
+        clampToViewport();
     }
 
     function showHtmlMessage(html, type = 'info') {
@@ -72,6 +101,7 @@
 
         output.innerHTML = html;
         output.dataset.type = type;
+        clampToViewport();
     }
 
     function getStoredData() {
@@ -119,8 +149,9 @@
         );
     }
 
-    // Remembers whether the panel was minimized, also after a re-render.
-    let panelCollapsed = false;
+    // Remembers whether the panel was minimized, also after a re-render
+    // and after a page reload.
+    let panelCollapsed = GM_getValue(COLLAPSED_KEY, false);
 
     // --------------------------------------------------
     // JIRA DATA PARSING
@@ -475,6 +506,10 @@
             }
             #${PANEL_ID} * { box-sizing: border-box; }
 
+            #${PANEL_ID}.cjh-collapsed {
+                width: 190px;
+            }
+
             #${PANEL_ID} .cjh-header {
                 display: flex;
                 align-items: center;
@@ -482,6 +517,13 @@
                 padding: 12px 16px;
                 background: #f9fafb;
                 border-bottom: 1px solid #eaecf0;
+                cursor: move;
+                user-select: none;
+                touch-action: none;
+            }
+            #${PANEL_ID}.cjh-collapsed .cjh-header {
+                border-bottom: 0;
+                padding: 8px 12px;
             }
             #${PANEL_ID} .cjh-title {
                 font-size: 14px;
@@ -619,6 +661,66 @@
         updateInfoLine();
 
         // --------------------------------------------------
+        // POSITION (DRAG + REMEMBER)
+        // --------------------------------------------------
+
+        function savePosition() {
+            const rect = panel.getBoundingClientRect();
+            GM_setValue(POSITION_KEY, { left: rect.left, top: rect.top });
+        }
+
+        const savedPosition = GM_getValue(POSITION_KEY, null);
+
+        if (savedPosition) {
+            panel.style.left = savedPosition.left + 'px';
+            panel.style.top = savedPosition.top + 'px';
+            panel.style.right = 'auto';
+            panel.style.bottom = 'auto';
+            clampToViewport();
+        }
+
+        window.addEventListener('resize', clampToViewport);
+
+        const header = panel.querySelector('.cjh-header');
+        let drag = null;
+
+        header.addEventListener('pointerdown', event => {
+            if (event.target.closest('.cjh-toggle')) return;
+
+            const rect = panel.getBoundingClientRect();
+
+            drag = {
+                offsetX: event.clientX - rect.left,
+                offsetY: event.clientY - rect.top
+            };
+
+            header.setPointerCapture(event.pointerId);
+            event.preventDefault();
+        });
+
+        header.addEventListener('pointermove', event => {
+            if (!drag) return;
+
+            panel.style.left = (event.clientX - drag.offsetX) + 'px';
+            panel.style.top = (event.clientY - drag.offsetY) + 'px';
+            panel.style.right = 'auto';
+            panel.style.bottom = 'auto';
+
+            clampToViewport();
+        });
+
+        function endDrag(event) {
+            if (!drag) return;
+
+            drag = null;
+            header.releasePointerCapture?.(event.pointerId);
+            savePosition();
+        }
+
+        header.addEventListener('pointerup', endDrag);
+        header.addEventListener('pointercancel', endDrag);
+
+        // --------------------------------------------------
         // COLLAPSE / EXPAND
         // --------------------------------------------------
 
@@ -627,12 +729,17 @@
 
         function applyCollapsedState() {
             body.classList.toggle('cjh-hidden', panelCollapsed);
+            panel.classList.toggle('cjh-collapsed', panelCollapsed);
             toggle.textContent = panelCollapsed ? '+' : '–';
             toggle.title = panelCollapsed ? 'Expand' : 'Minimize';
+
+            // Size changed, so make sure the panel is still fully on screen.
+            clampToViewport();
         }
 
         toggle.addEventListener('click', () => {
             panelCollapsed = !panelCollapsed;
+            GM_setValue(COLLAPSED_KEY, panelCollapsed);
             applyCollapsedState();
         });
 
