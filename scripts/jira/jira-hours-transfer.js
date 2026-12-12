@@ -738,9 +738,27 @@
         }
 
         toggle.addEventListener('click', () => {
+            // Remember where the bottom-right corner is before resizing.
+            const before = panel.getBoundingClientRect();
+            const wasMoved = Boolean(panel.style.left);
+
             panelCollapsed = !panelCollapsed;
             GM_setValue(COLLAPSED_KEY, panelCollapsed);
             applyCollapsedState();
+
+            // Keep the bottom-right corner in place, so the panel
+            // collapses downward and expands upward.
+            if (wasMoved) {
+                const after = panel.getBoundingClientRect();
+
+                panel.style.left = (before.right - after.width) + 'px';
+                panel.style.top = (before.bottom - after.height) + 'px';
+                panel.style.right = 'auto';
+                panel.style.bottom = 'auto';
+
+                clampToViewport();
+                savePosition();
+            }
         });
 
         applyCollapsedState();
