@@ -30,7 +30,7 @@
 
     // Panel position is stored per page (Jira frame and timesheet differ).
     const POSITION_KEY =
-        'colruyt_jira_hours_transfer_position_v1_' + location.hostname;
+        'colruyt_jira_hours_transfer_position_v2_' + location.hostname;
     const COLLAPSED_KEY = 'colruyt_jira_hours_transfer_collapsed_v1';
 
     // --------------------------------------------------
@@ -63,27 +63,34 @@
     // GENERAL HELPERS
     // --------------------------------------------------
 
-    // Keeps a moved panel fully on screen (no-op while the panel
-    // still sits at its default bottom-right position).
+    // The panel is always anchored by its bottom-right corner
+    // (CSS right/bottom). That way it collapses downward and expands
+    // upward by itself, without any position calculations.
+    function applyAnchor(panel, right, bottom) {
+        panel.style.left = 'auto';
+        panel.style.top = 'auto';
+        panel.style.right = right + 'px';
+        panel.style.bottom = bottom + 'px';
+    }
+
+    // Keeps the panel fully on screen.
     function clampToViewport() {
         const panel = document.getElementById(PANEL_ID);
-        if (!panel || !panel.style.left) return;
+        if (!panel) return;
 
+        const style = getComputedStyle(panel);
+        let right = Math.max(0, parseFloat(style.right) || 0);
+        let bottom = Math.max(0, parseFloat(style.bottom) || 0);
+
+        applyAnchor(panel, right, bottom);
+
+        // If the panel sticks out on the left or top, pull it back in.
         const rect = panel.getBoundingClientRect();
 
-        const left = Math.min(
-            Math.max(0, rect.left),
-            Math.max(0, window.innerWidth - rect.width)
-        );
-        const top = Math.min(
-            Math.max(0, rect.top),
-            Math.max(0, window.innerHeight - rect.height)
-        );
+        if (rect.left < 0) right += rect.left;
+        if (rect.top < 0) bottom += rect.top;
 
-        panel.style.left = left + 'px';
-        panel.style.top = top + 'px';
-        panel.style.right = 'auto';
-        panel.style.bottom = 'auto';
+        applyAnchor(panel, Math.max(0, right), Math.max(0, bottom));
     }
 
     function showMessage(message, type = 'info') {
@@ -665,17 +672,18 @@
         // --------------------------------------------------
 
         function savePosition() {
-            const rect = panel.getBoundingClientRect();
-            GM_setValue(POSITION_KEY, { left: rect.left, top: rect.top });
+            const style = getComputedStyle(panel);
+
+            GM_setValue(POSITION_KEY, {
+                right: parseFloat(style.right) || 0,
+                bottom: parseFloat(style.bottom) || 0
+            });
         }
 
         const savedPosition = GM_getValue(POSITION_KEY, null);
 
         if (savedPosition) {
-            panel.style.left = savedPosition.left + 'px';
-            panel.style.top = savedPosition.top + 'px';
-            panel.style.right = 'auto';
-            panel.style.bottom = 'auto';
+            applyAnchor(panel, savedPosition.right, savedPosition.bottom);
             clampToViewport();
         }
 
@@ -687,11 +695,13 @@
         header.addEventListener('pointerdown', event => {
             if (event.target.closest('.cjh-toggle')) return;
 
-            const rect = panel.getBoundingClientRect();
+            const style = getComputedStyle(panel);
 
             drag = {
-                offsetX: event.clientX - rect.left,
-                offsetY: event.clientY - rect.top
+                startX: event.clientX,
+                startY: event.clientY,
+                startRight: parseFloat(style.right) || 0,
+                startBottom: parseFloat(style.bottom) || 0
             };
 
             header.setPointerCapture(event.pointerId);
@@ -701,10 +711,11 @@
         header.addEventListener('pointermove', event => {
             if (!drag) return;
 
-            panel.style.left = (event.clientX - drag.offsetX) + 'px';
-            panel.style.top = (event.clientY - drag.offsetY) + 'px';
-            panel.style.right = 'auto';
-            panel.style.bottom = 'auto';
+            applyAnchor(
+                panel,
+                drag.startRight - (event.clientX - drag.startX),
+                drag.startBottom - (event.clientY - drag.startY)
+            );
 
             clampToViewport();
         });
@@ -738,27 +749,11 @@
         }
 
         toggle.addEventListener('click', () => {
-            // Remember where the bottom-right corner is before resizing.
-            const before = panel.getBoundingClientRect();
-            const wasMoved = Boolean(panel.style.left);
-
+            // The panel is anchored at its bottom-right corner, so it
+            // collapses downward and expands upward on its own.
             panelCollapsed = !panelCollapsed;
             GM_setValue(COLLAPSED_KEY, panelCollapsed);
             applyCollapsedState();
-
-            // Keep the bottom-right corner in place, so the panel
-            // collapses downward and expands upward.
-            if (wasMoved) {
-                const after = panel.getBoundingClientRect();
-
-                panel.style.left = (before.right - after.width) + 'px';
-                panel.style.top = (before.bottom - after.height) + 'px';
-                panel.style.right = 'auto';
-                panel.style.bottom = 'auto';
-
-                clampToViewport();
-                savePosition();
-            }
         });
 
         applyCollapsedState();
