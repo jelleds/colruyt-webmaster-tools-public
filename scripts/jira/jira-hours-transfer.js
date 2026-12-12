@@ -1,8 +1,7 @@
-
-// ==/UserScript==
+// ==UserScript==
 // @name         Colruyt - Jira Hours Transfer
 // @namespace    https://colruyt.be/
-// @version      1.5
+// @version      1.7
 // @description  Transfer working hours from Jira Work Calendar to Colruyt Timesheet
 // @match        https://cg-marcom-services.atlassian.net/plugins/servlet/ac/com.jiraworkcalendar.work-calendar/workcalendar*
 // @match        https://wtc.brizoit.com/wtc/plugins/servlet/workcalendar*
@@ -64,14 +63,15 @@
         if (!output) return;
 
         output.textContent = message;
-        output.style.color =
-            type === 'error' ? '#b42318' :
-            type === 'success' ? '#067647' : '#344054';
+        output.dataset.type = type;
     }
 
-    function showHtmlMessage(html) {
+    function showHtmlMessage(html, type = 'info') {
         const output = document.getElementById('cjh-output');
-        if (output) output.innerHTML = html;
+        if (!output) return;
+
+        output.innerHTML = html;
+        output.dataset.type = type;
     }
 
     function getStoredData() {
@@ -80,7 +80,47 @@
 
     function setStoredData(data) {
         GM_setValue(STORAGE_KEY, data);
+        // New Jira data makes an older preview outdated.
+        clearStoredPreview();
     }
+
+    // The last preview is saved so it survives a reload of the page
+    // (or a re-render of the timesheet) and stays visible.
+    const PREVIEW_KEY = 'colruyt_jira_hours_transfer_preview_v1';
+
+    function getStoredPreview() {
+        return GM_getValue(PREVIEW_KEY, null);
+    }
+
+    function setStoredPreview(html) {
+        GM_setValue(PREVIEW_KEY, {
+            html,
+            savedAt: new Date().toISOString()
+        });
+    }
+
+    function clearStoredPreview() {
+        GM_setValue(PREVIEW_KEY, null);
+    }
+
+    function restorePreview() {
+        const saved = getStoredPreview();
+        if (!saved || !saved.html) return;
+
+        const time = new Date(saved.savedAt).toLocaleTimeString('nl-BE', {
+            hour: '2-digit',
+            minute: '2-digit'
+        });
+
+        showHtmlMessage(
+            '<em>Saved preview from ' + time +
+            '. Press "Preview changes" to refresh.</em><br><br>' +
+            saved.html
+        );
+    }
+
+    // Remembers whether the panel was minimized, also after a re-render.
+    let panelCollapsed = false;
 
     // --------------------------------------------------
     // JIRA DATA PARSING
@@ -384,254 +424,366 @@
     }
 
     // --------------------------------------------------
-    // CREATE PANEL
+    // UI
     // --------------------------------------------------
+
+    function updateInfoLine() {
+        const info = document.getElementById('cjh-info');
+        if (!info) return;
+
+        const data = getStoredData();
+
+        if (!data) {
+            info.textContent = 'No Jira data stored yet.';
+            return;
+        }
+
+        const time = new Date(data.readAt).toLocaleString('nl-BE', {
+            day: '2-digit',
+            month: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit'
+        });
+
+        info.textContent =
+            'Stored: ' + data.entries.length +
+            ' entries (read ' + time + ')';
+    }
+
+    function injectStyles() {
+        if (document.getElementById(PANEL_ID + '-style')) return;
+
+        const style = document.createElement('style');
+        style.id = PANEL_ID + '-style';
+
+        style.textContent = `
+            #${PANEL_ID} {
+                position: fixed;
+                right: 20px;
+                bottom: 20px;
+                width: 320px;
+                z-index: 999999;
+                background: #ffffff;
+                color: #1d2939;
+                border: 1px solid #d0d5dd;
+                border-radius: 12px;
+                box-shadow: 0 8px 30px rgba(0,0,0,.18);
+                font-family: system-ui, Arial, sans-serif;
+                font-size: 13px;
+                overflow: hidden;
+                box-sizing: border-box;
+            }
+            #${PANEL_ID} * { box-sizing: border-box; }
+
+            #${PANEL_ID} .cjh-header {
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                padding: 12px 16px;
+                background: #f9fafb;
+                border-bottom: 1px solid #eaecf0;
+            }
+            #${PANEL_ID} .cjh-title {
+                font-size: 14px;
+                font-weight: 700;
+            }
+            #${PANEL_ID} .cjh-toggle {
+                border: 0;
+                background: transparent;
+                font-size: 18px;
+                line-height: 1;
+                cursor: pointer;
+                color: #667085;
+                padding: 2px 6px;
+                border-radius: 4px;
+            }
+            #${PANEL_ID} .cjh-toggle:hover { background: #eaecf0; }
+
+            #${PANEL_ID} .cjh-body {
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+                padding: 16px;
+            }
+            #${PANEL_ID} .cjh-body.cjh-hidden { display: none; }
+
+            #${PANEL_ID} .cjh-info {
+                font-size: 12px;
+                color: #667085;
+            }
+
+            #${PANEL_ID} .cjh-btn {
+                width: 100%;
+                padding: 10px 12px;
+                border-radius: 8px;
+                border: 1px solid #d0d5dd;
+                background: #ffffff;
+                color: #344054;
+                font-size: 13px;
+                font-weight: 600;
+                cursor: pointer;
+                transition: background .15s, border-color .15s;
+            }
+            #${PANEL_ID} .cjh-btn:hover { background: #f2f4f7; }
+
+            #${PANEL_ID} .cjh-btn.cjh-primary {
+                background: #f47920;
+                border-color: #f47920;
+                color: #ffffff;
+            }
+            #${PANEL_ID} .cjh-btn.cjh-primary:hover { background: #d9650f; }
+
+            #${PANEL_ID} .cjh-btn.cjh-apply {
+                background: #f47920;
+                border-color: #f47920;
+                color: #ffffff;
+            }
+            #${PANEL_ID} .cjh-btn.cjh-apply:hover { background: #d9650f; }
+
+            #${PANEL_ID} .cjh-btn.cjh-link {
+                border: 0;
+                background: transparent;
+                color: #667085;
+                font-weight: 500;
+                padding: 4px;
+                text-decoration: underline;
+            }
+            #${PANEL_ID} .cjh-btn.cjh-link:hover {
+                background: transparent;
+                color: #344054;
+            }
+
+            #${PANEL_ID} .cjh-output {
+                padding: 10px 12px;
+                background: #f9fafb;
+                border-left: 4px solid #98a2b3;
+                border-radius: 6px;
+                line-height: 1.5;
+                max-height: 40vh;
+                overflow-y: auto;
+                color: #344054;
+            }
+            #${PANEL_ID} .cjh-output[data-type="success"] {
+                border-left-color: #067647;
+                background: #ecfdf3;
+                color: #067647;
+            }
+            #${PANEL_ID} .cjh-output[data-type="error"] {
+                border-left-color: #b42318;
+                background: #fef3f2;
+                color: #b42318;
+            }
+        `;
+
+        document.head.appendChild(style);
+    }
 
     function createPanel() {
         if (document.getElementById(PANEL_ID)) return;
 
+        injectStyles();
+
         const panel = document.createElement('div');
         panel.id = PANEL_ID;
 
-        Object.assign(panel.style, {
-            position: 'fixed',
-            right: '20px',
-            bottom: '20px',
-            width: '340px',
-            zIndex: '999999',
-            background: '#ffffff',
-            color: '#1d2939',
-            border: '1px solid #d0d5dd',
-            borderRadius: '12px',
-            boxShadow: '0 8px 30px rgba(0,0,0,.18)',
-            padding: '16px',
-            fontFamily: 'Arial, sans-serif',
-            fontSize: '13px'
-        });
+        const buttonsHtml = isJiraFrame
+            ? `<button class="cjh-btn cjh-primary" id="cjh-read">
+                   1. Read Jira hours
+               </button>`
+            : `<button class="cjh-btn" id="cjh-preview">
+                   Preview changes
+               </button>
+               <button class="cjh-btn cjh-apply" id="cjh-apply">
+                   Apply changes
+               </button>
+               <button class="cjh-btn cjh-link" id="cjh-clear">
+                   Clear results
+               </button>`;
 
         panel.innerHTML = `
-            <div style="
-                font-size:15px;
-                font-weight:700;
-                margin-bottom:12px;
-            ">
-                Jira Hours Transfer
+            <div class="cjh-header">
+                <span class="cjh-title">Jira Hours Transfer</span>
+                <button class="cjh-toggle" id="cjh-toggle"
+                        title="Minimize">–</button>
             </div>
-
-            <div style="
-                display:flex;
-                gap:8px;
-                flex-wrap:wrap;
-            ">
-                <button id="cjh-read">Read Jira hours</button>
-                <button id="cjh-preview">Preview changes</button>
-                <button id="cjh-apply">Apply changes</button>
-            </div>
-
-            <div id="cjh-output" style="
-                margin-top:12px;
-                line-height:1.5;
-            ">
-                Ready.
+            <div class="cjh-body" id="cjh-body">
+                <div class="cjh-info" id="cjh-info"></div>
+                ${buttonsHtml}
+                <div class="cjh-output" id="cjh-output" data-type="info">
+                    Ready.
+                </div>
             </div>
         `;
 
         document.body.appendChild(panel);
+        updateInfoLine();
 
-        panel.querySelectorAll('button').forEach(button => {
-            Object.assign(button.style, {
-                border: '0',
-                borderRadius: '6px',
-                padding: '8px 10px',
-                background: '#f2f4f7',
-                color: '#344054',
-                cursor: 'pointer',
-                fontWeight: '600'
-            });
+        // --------------------------------------------------
+        // COLLAPSE / EXPAND
+        // --------------------------------------------------
+
+        const body = panel.querySelector('#cjh-body');
+        const toggle = panel.querySelector('#cjh-toggle');
+
+        function applyCollapsedState() {
+            body.classList.toggle('cjh-hidden', panelCollapsed);
+            toggle.textContent = panelCollapsed ? '+' : '–';
+            toggle.title = panelCollapsed ? 'Expand' : 'Minimize';
+        }
+
+        toggle.addEventListener('click', () => {
+            panelCollapsed = !panelCollapsed;
+            applyCollapsedState();
+        });
+
+        applyCollapsedState();
+
+        // --------------------------------------------------
+        // RESTORE LAST PREVIEW + CLEAR BUTTON
+        // --------------------------------------------------
+
+        if (isTimesheet) restorePreview();
+
+        panel.querySelector('#cjh-clear')?.addEventListener('click', () => {
+            clearStoredPreview();
+            showMessage('Ready.');
         });
 
         // --------------------------------------------------
         // READ JIRA HOURS
         // --------------------------------------------------
 
-        panel.querySelector('#cjh-read')
-            .addEventListener('click', () => {
+        panel.querySelector('#cjh-read')?.addEventListener('click', () => {
+            try {
+                const table = getReadyJiraTable();
 
-                try {
-                    const table = getReadyJiraTable();
-
-                    if (!table) {
-                        throw new Error(
-                            'Jira calendar table is no longer available. ' +
-                            'Generate the report again.'
-                        );
-                    }
-
-                    const data = readJiraTable(table);
-
-                    setStoredData(data);
-
-                    showMessage(
-                        'Successfully read ' +
-                        data.entries.length +
-                        ' daily workorder entries from Jira.',
-                        'success'
-                    );
-
-                } catch (error) {
-                    showMessage(
-                        'ERROR: ' + error.message,
-                        'error'
+                if (!table) {
+                    throw new Error(
+                        'Jira calendar table is no longer available. ' +
+                        'Generate the report again.'
                     );
                 }
-            });
+
+                const data = readJiraTable(table);
+
+                setStoredData(data);
+                updateInfoLine();
+
+                showMessage(
+                    'Successfully read ' + data.entries.length +
+                    ' daily workorder entries from Jira.',
+                    'success'
+                );
+            } catch (error) {
+                showMessage('ERROR: ' + error.message, 'error');
+            }
+        });
 
         // --------------------------------------------------
         // PREVIEW CHANGES
         // --------------------------------------------------
 
-        panel.querySelector('#cjh-preview')
-            .addEventListener('click', () => {
+        panel.querySelector('#cjh-preview')?.addEventListener('click', () => {
+            try {
+                const data = getStoredData();
 
-                if (!isTimesheet) {
-                    showMessage(
-                        'Please open the Colruyt timesheet to preview changes.',
-                        'error'
-                    );
-                    return;
-                }
-
-                try {
-                    const data = getStoredData();
-
-                    if (!data) {
-                        throw new Error(
-                            'No Jira data stored yet. Read Jira hours first.'
-                        );
-                    }
-
-                    const result = buildChanges(data);
-
-                    let message =
-                        '<strong>Preview:</strong><br>' +
-                        result.changes.length +
-                        ' fields will be updated.';
-
-                    if (result.warnings.length) {
-                        message +=
-                            '<br><br><strong>Warnings:</strong><br>' +
-                            result.warnings
-                                .map(escapeHtml)
-                                .join('<br>');
-                    }
-
-                    if (result.changes.length) {
-                        message += '<br><br>' +
-                            result.changes.slice(0, 10).map(change =>
-                                escapeHtml(
-                                    change.id +
-                                    (
-                                        change.description
-                                            ? ' - ' + change.description
-                                            : ''
-                                    ) +
-                                    ': ' +
-                                    (change.oldValue || '(empty)') +
-                                    ' → ' +
-                                    change.newValue
-                                )
-                            ).join('<br>');
-
-                        if (result.changes.length > 10) {
-                            message +=
-                                '<br>...and ' +
-                                (result.changes.length - 10) +
-                                ' more.';
-                        }
-                    }
-
-                    showHtmlMessage(message);
-
-                } catch (error) {
-                    showMessage(
-                        'ERROR: ' + error.message,
-                        'error'
+                if (!data) {
+                    throw new Error(
+                        'No Jira data stored yet. Read Jira hours first.'
                     );
                 }
-            });
+
+                const result = buildChanges(data);
+
+                let message =
+                    '<strong>Preview:</strong> ' +
+                    result.changes.length + ' fields will be updated.';
+
+                if (result.warnings.length) {
+                    message +=
+                        '<br><br><strong>Warnings:</strong><br>' +
+                        result.warnings.map(escapeHtml).join('<br>');
+                }
+
+                if (result.changes.length) {
+                    message += '<br><br>' +
+                        result.changes.map(change =>
+                            escapeHtml(
+                                change.id +
+                                (change.description
+                                    ? ' - ' + change.description
+                                    : '') +
+                                ': ' +
+                                (change.oldValue || '(empty)') +
+                                ' → ' +
+                                change.newValue
+                            )
+                        ).join('<br>');
+                }
+
+                showHtmlMessage(message);
+                setStoredPreview(message);
+            } catch (error) {
+                showMessage('ERROR: ' + error.message, 'error');
+            }
+        });
 
         // --------------------------------------------------
         // APPLY CHANGES
         // --------------------------------------------------
 
-        panel.querySelector('#cjh-apply')
-            .addEventListener('click', () => {
+        panel.querySelector('#cjh-apply')?.addEventListener('click', () => {
+            try {
+                const data = getStoredData();
 
-                if (!isTimesheet) {
+                if (!data) {
+                    throw new Error(
+                        'No Jira data stored yet. Read Jira hours first.'
+                    );
+                }
+
+                const result = buildChanges(data);
+
+                if (!result.changes.length) {
                     showMessage(
-                        'Please open the Colruyt timesheet to apply changes.',
-                        'error'
+                        'No changes needed. The timesheet already matches Jira.'
                     );
                     return;
                 }
 
-                try {
-                    const data = getStoredData();
-
-                    if (!data) {
-                        throw new Error(
-                            'No Jira data stored yet. Read Jira hours first.'
-                        );
-                    }
-
-                    const result = buildChanges(data);
-
-                    if (!result.changes.length) {
-                        showMessage(
-                            'No changes needed. The timesheet already matches Jira.'
-                        );
-                        return;
-                    }
-
-                    if (!confirm(
-                        'You are about to update ' +
-                        result.changes.length +
-                        ' timesheet fields using Jira as the source of truth.\n\n' +
-                        'Continue?'
-                    )) {
-                        return;
-                    }
-
-                    result.changes.forEach(change => {
-                        change.input.value = change.newValue;
-
-                        change.input.dispatchEvent(
-                            new Event('input', { bubbles: true })
-                        );
-
-                        change.input.dispatchEvent(
-                            new Event('change', { bubbles: true })
-                        );
-
-                        change.input.dispatchEvent(
-                            new Event('blur', { bubbles: true })
-                        );
-                    });
-
-                    showMessage(
-                        'Updated ' +
-                        result.changes.length +
-                        ' fields. Please review and save the timesheet manually.',
-                        'success'
-                    );
-
-                } catch (error) {
-                    showMessage(
-                        'ERROR: ' + error.message,
-                        'error'
-                    );
+                if (!confirm(
+                    'You are about to update ' + result.changes.length +
+                    ' timesheet fields using Jira as the source of truth.\n\n' +
+                    'Continue?'
+                )) {
+                    return;
                 }
-            });
+
+                result.changes.forEach(change => {
+                    change.input.value = change.newValue;
+
+                    change.input.dispatchEvent(
+                        new Event('input', { bubbles: true })
+                    );
+                    change.input.dispatchEvent(
+                        new Event('change', { bubbles: true })
+                    );
+                    change.input.dispatchEvent(
+                        new Event('blur', { bubbles: true })
+                    );
+                });
+
+                clearStoredPreview();
+
+                showMessage(
+                    'Updated ' + result.changes.length +
+                    ' fields. Please review and save the timesheet manually.',
+                    'success'
+                );
+            } catch (error) {
+                showMessage('ERROR: ' + error.message, 'error');
+            }
+        });
     }
 
     // --------------------------------------------------
@@ -665,6 +817,17 @@
         watchForJiraReport();
     } else if (isTimesheet) {
         createPanel();
+
+        // If the timesheet re-renders and removes the panel,
+        // put it back (the saved preview is restored with it).
+        new MutationObserver(() => {
+            if (document.body && !document.getElementById(PANEL_ID)) {
+                createPanel();
+            }
+        }).observe(document.documentElement, {
+            childList: true,
+            subtree: true
+        });
     }
 
 })();
